@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Daily Macro Tracker</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: -apple-system, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 16px; max-width: 560px; margin-inline: auto; }
+  h1 { font-size: 20px; margin: 4px 0 2px; }
+  .sub { opacity: .65; font-size: 13px; margin-bottom: 14px; }
+  .card { border: 1px solid rgba(128,128,128,.35); border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  button { padding: 7px 12px; border-radius: 8px; border: 1px solid rgba(128,128,128,.5); background: transparent; cursor: pointer; font-size: 14px; }
+  button.on { background: #2f7d4f; color: #fff; border-color: #2f7d4f; }
+  select, input { padding: 7px; border-radius: 8px; border: 1px solid rgba(128,128,128,.5); font-size: 14px; background: transparent; }
+  input[type=number] { width: 90px; }
+  .bar { height: 10px; border-radius: 6px; background: rgba(128,128,128,.25); overflow: hidden; margin: 4px 0 10px; }
+  .fill { height: 100%; background: #2f7d4f; width: 0%; transition: width .2s; }
+  .fill.over { background: #c0392b; }
+  .macro { font-size: 14px; display: flex; justify-content: space-between; }
+  ul { list-style: none; padding: 0; margin: 6px 0; }
+  li { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px dashed rgba(128,128,128,.3); font-size: 14px; }
+  li button { padding: 2px 8px; font-size: 12px; }
+  label.task { display: flex; gap: 8px; align-items: center; padding: 4px 0; font-size: 14px; }
+  .kcal { font-size: 26px; font-weight: 700; }
+</style>
+</head>
+<body>
+<h1>Daily Macro Tracker</h1>
+<div class="sub">Cooked-weight food logging against training-day / rest-day quotas. Data stays in your browser (localStorage).</div>
+
+<div class="card">
+  <div class="row">
+    <strong id="dateLabel"></strong>
+    <span style="flex:1"></span>
+    <button id="btnTrain">Training day</button>
+    <button id="btnRest">Rest day</button>
+  </div>
+  <div style="margin-top:10px"><span class="kcal" id="kcalTotal">0</span> kcal</div>
+  <div id="bars"></div>
+</div>
+
+<div class="card">
+  <div class="row">
+    <select id="foodSel"></select>
+    <input type="number" id="grams" placeholder="grams (cooked)" min="1" value="100">
+    <button id="btnAdd">Add</button>
+  </div>
+  <ul id="entries"></ul>
+</div>
+
+<div class="card">
+  <strong>Daily checklist</strong>
+  <div id="tasks"></div>
+</div>
+
+<script>
+const FOODS = {
+  // per 100 g, cooked weight. Values are standard table estimates.
+  "Rice (cooked)":        { kcal: 116, p: 2.6,  c: 25.9, f: 0.3 },
+  "Noodles (cooked)":     { kcal: 110, p: 3.5,  c: 24.0, f: 0.2 },
+  "Lean pork (cooked)":   { kcal: 207, p: 27.0, c: 0,    f: 10.0 },
+  "Chicken breast (cooked)": { kcal: 165, p: 31.0, c: 0, f: 3.6 },
+  "Chicken thigh, skinless (cooked)": { kcal: 172, p: 26.0, c: 0, f: 6.0 },
+  "Egg (1 large, ~50 g)": { kcal: 72,  p: 6.3,  c: 0.4,  f: 4.8 },
+  "Whole milk (100 ml)":  { kcal: 64,  p: 3.2,  c: 4.8,  f: 3.6 },
+  "Shrimp (cooked)":      { kcal: 99,  p: 24.0, c: 0.2,  f: 0.3 },
+  "Tofu (firm)":          { kcal: 76,  p: 8.0,  c: 1.9,  f: 4.8 }
+};
+const QUOTAS = {
+  training: { c: [180, 215], p: 100, f: 55 },
+  rest:     { c: [134, 160], p: 100, f: 55 }
+};
+const TASKS = ["Workout / abs finisher", "Creatine 3-5 g", "Water 2 L", "Log every meal",
+               "Weigh in (morning)", "Waist measurement", "In bed before midnight"];
+
+const $ = id => document.getElementById(id);
+const todayKey = () => new Date().toISOString().slice(0, 10);
+let store = JSON.parse(localStorage.getItem("macroTracker") || "{}");
+let day = store[todayKey()] || { type: anchorType(), entries: [], tasks: {} };
+
+function anchorType() {
+  // Alternates daily from the anchor: 2026-11-08 was a training day.
+  const anchor = Date.UTC(2026, 10, 8);
+  const now = new Date(); const cur = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((cur - anchor) / 86400000) % 2 === 0 ? "training" : "rest";
+}
+function save() { store[todayKey()] = day; localStorage.setItem("macroTracker", JSON.stringify(store)); }
+
+function totals() {
+  return day.entries.reduce((a, e) => ({ kcal: a.kcal + e.kcal, p: a.p + e.p, c: a.c + e.c, f: a.f + e.f }),
+                            { kcal: 0, p: 0, c: 0, f: 0 });
+}
+function bar(label, val, lo, hi) {
+  const pct = Math.min(100, val / hi * 100);
+  const over = val > hi;
+  return `<div class="macro"><span>${label}</span><span>${Math.round(val)} g / ${lo}-${hi} g</span></div>
+          <div class="bar"><div class="fill ${over ? "over" : ""}" style="width:${pct}%"></div></div>`;
+}
+function render() {
+  $("dateLabel").textContent = todayKey();
+  $("btnTrain").className = day.type === "training" ? "on" : "";
+  $("btnRest").className = day.type === "rest" ? "on" : "";
+  const t = totals(), q = QUOTAS[day.type];
+  $("kcalTotal").textContent = Math.round(t.kcal);
+  $("bars").innerHTML =
+    bar("Carbs", t.c, q.c[0], q.c[1]) +
+    bar("Protein", t.p, q.p, q.p) +
+    bar("Fat", t.f, q.f, q.f);
+  $("entries").innerHTML = day.entries.map((e, i) =>
+    `<li><span>${e.name} · ${e.grams} g</span><span>${Math.round(e.kcal)} kcal
+     <button onclick="del(${i})">x</button></span></li>`).join("");
+  $("tasks").innerHTML = TASKS.map((name, i) =>
+    `<label class="task"><input type="checkbox" ${day.tasks[i] ? "checked" : ""}
+     onchange="toggleTask(${i})"> ${name}</label>`).join("");
+}
+function del(i) { day.entries.splice(i, 1); save(); render(); }
+function toggleTask(i) { day.tasks[i] = !day.tasks[i]; save(); render(); }
+
+$("foodSel").innerHTML = Object.keys(FOODS).map(n => `<option>${n}</option>`).join("");
+$("btnAdd").onclick = () => {
+  const name = $("foodSel").value, grams = parseFloat($("grams").value);
+  if (!grams || grams <= 0) return;
+  const f = FOODS[name], k = grams / 100;
+  day.entries.push({ name, grams, kcal: f.kcal * k, p: f.p * k, c: f.c * k, f: f.f * k });
+  save(); render();
+};
+$("btnTrain").onclick = () => { day.type = "training"; save(); render(); };
+$("btnRest").onclick = () => { day.type = "rest"; save(); render(); };
+render();
+</script>
+</body>
+</html>
